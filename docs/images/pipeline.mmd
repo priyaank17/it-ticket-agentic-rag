@@ -1,0 +1,20 @@
+sequenceDiagram
+    participant Dev as Data Engineer
+    participant Ingest as Ingestion Service
+    participant Search as Azure AI Search
+    participant Graph as Neo4j
+    participant RAG as RAG Orchestrator
+    participant PF as Prompt Flow
+    participant UI as Frontend
+
+    Dev->>Ingest: POST /ingest
+    Ingest->>Ingest: Normalize + Chunk + Embed
+    Ingest->>Search: Upload chunks
+    Ingest->>Graph: Merge nodes, relationships
+    UI->>RAG: POST /chat {query}
+    RAG->>Search: Hybrid search (semantic + vector)
+    RAG->>Graph: Expand related tickets
+    RAG->>RAG: Rerank + Answer
+    RAG->>PF: Evaluate groundedness
+    PF-->>RAG: {grounded, relevance}
+    RAG-->>UI: {answer, citations, evaluation}

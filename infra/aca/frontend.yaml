@@ -1,0 +1,28 @@
+name: rag-frontend
+type: microsoft.app/containerapps
+location: ${AZURE_REGION}
+identity:
+  type: SystemAssigned
+properties:
+  environmentId: ${ACA_ENV_ID}
+  configuration:
+    ingress:
+      external: true
+      targetPort: 8080
+      traffic:
+        - latestRevision: true
+          weight: 100
+    registries:
+      - server: ${ACR_LOGIN_SERVER}
+        username: ${ACR_USERNAME}
+        passwordSecretRef: acr-password
+    secrets:
+      - name: acr-password
+        value: ${ACR_PASSWORD}
+  template:
+    containers:
+      - name: frontend
+        image: ${ACR_LOGIN_SERVER}/rag-frontend:latest
+        env:
+          - name: VITE_RAG_API
+            value: ${RAG_API_BASE}

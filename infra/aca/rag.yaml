@@ -1,0 +1,68 @@
+
+name: rag-service
+type: microsoft.app/containerapps
+location: ${AZURE_REGION}
+identity:
+  type: SystemAssigned
+properties:
+  environmentId: ${ACA_ENV_ID}
+  configuration:
+    ingress:
+      external: true
+      targetPort: 8000
+      traffic:
+        - latestRevision: true
+          weight: 100
+    registries:
+      - server: ${ACR_LOGIN_SERVER}
+        username: ${ACR_USERNAME}
+        passwordSecretRef: acr-password
+    secrets:
+      - name: acr-password
+        value: ${ACR_PASSWORD}
+      - name: search-key
+        value: ${SEARCH_KEY}
+      - name: openai-key
+        value: ${AZURE_OPENAI_KEY}
+      - name: neo4j-password
+        value: ${NEO4J_PASSWORD}
+      - name: prompt-flow-key
+        value: ${PROMPT_FLOW_EVAL_KEY}
+  template:
+    containers:
+      - name: rag
+        image: ${ACR_LOGIN_SERVER}/rag-service:latest
+        probes:
+          - type: liveness
+            httpGet:
+              port: 8000
+              path: /healthz
+            initialDelaySeconds: 10
+            periodSeconds: 30
+        env:
+          - name: SEARCH_ENDPOINT
+            value: ${SEARCH_ENDPOINT}
+          - name: SEARCH_KEY
+            secretRef: search-key
+          - name: SEARCH_INDEX_NAME
+            value: it-ticket-hybrid
+          - name: AZURE_OPENAI_ENDPOINT
+            value: ${AZURE_OPENAI_ENDPOINT}
+          - name: AZURE_OPENAI_KEY
+            secretRef: openai-key
+          - name: CHAT_COMPLETION_MODEL
+            value: gpt-4o-mini
+          - name: EMBEDDING_MODEL
+            value: text-embedding-3-large
+          - name: NEO4J_URI
+            value: ${NEO4J_URI}
+          - name: NEO4J_USER
+            value: ${NEO4J_USER}
+          - name: NEO4J_PASSWORD
+            secretRef: neo4j-password
+          - name: PROMPT_FLOW_EVAL_URL
+            value: ${PROMPT_FLOW_EVAL_URL}
+          - name: PROMPT_FLOW_EVAL_KEY
+            secretRef: prompt-flow-key
+          - name: APPINSIGHTS_CONNECTION_STRING
+            value: ${APPINSIGHTS_CONNECTION_STRING}

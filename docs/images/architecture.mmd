@@ -1,0 +1,35 @@
+flowchart TB
+    subgraph Ingestion["Phase 1: Ingestion"]
+        source["10k Ticket JSON"]
+        normalize["Preprocess + Normalize"]
+        chunk["Chunker (description/log/comment/OCR)"]
+        embed["Azure OpenAI Embeddings"]
+        source --> normalize --> chunk --> embed
+    end
+
+    subgraph Indexing["Phase 2: Indexing"]
+        search[(Azure AI Search)]
+        graphs[(Neo4j)]
+        embed --> search
+        chunk --> graphs
+    end
+
+    subgraph Runtime["Phase 3: Runtime"]
+        planner["Planner Agent"]
+        retriever["Hybrid Retriever"]
+        graphAgent["Graph Agent"]
+        reranker["Reranker (Azure ML)"]
+        answer["Answer Agent (Azure OpenAI)"]
+        evaluator["Prompt Flow Evaluate"]
+        planner --> retriever --> reranker --> answer --> evaluator
+        planner --> graphAgent --> reranker
+    end
+
+    subgraph Experience["Phase 4: Experience"]
+        frontend["ACA Frontend"]
+        insights["Application Insights"]
+        evaluator --> frontend
+        answer --> frontend
+        frontend --> insights
+    end
+
