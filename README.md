@@ -2,7 +2,8 @@
 
 Multi-agent, hybrid Graph + Vector Retrieval-Augmented Generation system for large-scale IT ticket analytics. The platform ingests 10k+ historical tickets, enriches metadata, indexes semantic chunks into Azure AI Search, builds a Neo4j relationship graph, and serves a grounded chat experience with Azure OpenAI + Prompt Flow evaluation. The runtime is orchestrated via Semantic Kernel skills (planner/retriever/graph/answer/eval) with shared semantic memory. All services are deployable to Azure Container Apps (ACA) and are wired for Application Insights logging.
 
-![Uploading image.png…]()
+<img width="3600" height="1996" alt="image" src="https://github.com/user-attachments/assets/64f319c8-4c52-4af5-8414-4f39c77c74d4" />
+
 
 
 ## Repository Layout
