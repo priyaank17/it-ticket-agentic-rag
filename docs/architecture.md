@@ -1,85 +1,99 @@
-## Architecture Overview
+# System Architecture
 
-IT Ticket Graph Hybrid RAG blends structured graph reasoning + dense vector retrieval to keep answers grounded in millions of IT tickets.
+The IT Ticket Agentic RAG system is designed as a **Multi-Agent System** powered by the **Model Context Protocol (MCP)**. It decouples the "Brain" (Agent) from the "Tools" (MCP Server), allowing for greater flexibility, scalability, and autonomous behavior.
 
-### High-Level Diagram
+## High-Level Design
 
 ```mermaid
-flowchart LR
-    subgraph Data["Data Management"]
-        JSON[10k ticket JSON] -->|normalize| IngestApp
-        IngestApp -->|embeddings| AzureSearch[(Azure AI Search)]
-        IngestApp -->|relationships| Neo4j[(Neo4j Aura / VM)]
+flowchart TD
+    User([User]) <--> Agent
+    
+    subgraph "Agentic Layer"
+        Agent[**Autonomous Agent**]
+        Memory[(Session Memory)]
+        Agent <--> Memory
     end
 
-    subgraph Runtime["Runtime Services"]
-        AzureSearch --> Retriever
-        Neo4j --> GraphAgent
-        Retriever --> Reranker
-        GraphAgent --> Reranker
-        Reranker --> LLM
-        LLM --> Evaluator
-        Evaluator --> Frontend
+    subgraph "MCP Interface"
+        MCP[**MCP Server**]
+        Tools[**Tools**]
+        MCP --> Tools
+        Tools --> T1[search_tickets]
+        Tools --> T2[get_ticket_details]
+        Tools --> T3[get_ticket_relationships]
     end
 
-    subgraph Azure["Azure Platform"]
-        ACA1(ACA: ingestion):::aca
-        ACA2(ACA: RAG):::aca
-        ACA3(ACA: Frontend):::aca
-        ACR(Azure Container Registry)
-        AppInsights[(Application Insights)]
-        KeyVault[(Key Vault)]
+    subgraph "Service Layer"
+        RAG[**RAG Service**]
+        Graph[**Graph Service**]
     end
 
-    JSON --> ACA1
-    ACA1 --> AzureSearch
-    ACA1 --> Neo4j
-    ACA2 --> AzureSearch
-    ACA2 --> Neo4j
-    ACA2 --> AppInsights
-    ACA3 --> ACA2
-    ACA2 --> KeyVault
-    ACA1 --> KeyVault
+    subgraph "Data Layer"
+        AISearch[(Azure AI Search)]
+        Neo4j[(Neo4j Graph)]
+    end
 
-    classDef aca fill:#0f172a,stroke:#38bdf8,color:#e2e8f0;
+    Agent <-->|MCP Protocol| MCP
+    T1 -->|HTTP /retrieve| RAG
+    T2 -->|HTTP /hydrate| RAG
+    T3 -->|HTTP /expand| Graph
+    RAG <--> AISearch
+    Graph <--> Neo4j
 ```
 
-### Subsystems
+## Components
 
-1. **Offline ingestion (ingestion_service)**
-   - Loads the provided `it_tickets_10000.json`.
-   - Normalizes records (IDs, timestamps, labels, attachments).
-   - Runs SmartDocs-style chunking: semantic description windows, log slices, per-comment chunks, OCR attachments.
-   - Generates embeddings with Azure OpenAI (fallback deterministic hashing keeps tests runnable without secrets).
-   - Writes hybrid-friendly documents into Azure AI Search (BM25, semantic, HNSW vector index).
-   - Mirrors tickets to Neo4j: ticket nodes, labels, components, error signatures, relationships (duplicate/blocks/depends).
+### 1. Autonomous Agent (`agent/`)
+The entry point for the user. It is a Python application running an LLM loop (Azure OpenAI).
+- **Responsibility**: Understand user intent, plan steps, execute tools via MCP, and synthesize answers.
+- **State**: Maintains conversation history in memory.
+- **Protocol**: Connects to the MCP Server using `stdio` transport (spawns the server process).
 
-2. **Multi-agent runtime (rag_service)**
-   - `planner_agent`: infers filters, graph needs, and retrieval knobs from the query.
-   - `retriever_agent`: hybrid Azure AI Search query (semantic + vector + metadata filter).
-   - `graph_agent`: expands to related tickets with Neo4j multi-hop traversal.
-   - `reranker`: optional Azure ML cross-encoder endpoint, falls back to semantic scores.
-   - `answer_agent`: GPT-4o-mini on Azure OpenAI with explicit grounding instructions and citation tracking.
-   - `evaluator_agent`: calls Azure Prompt Flow Evaluate when configured; otherwise heuristic groundedness scoring.
-   - **Semantic Kernel glue**: all agents are registered as Semantic Kernel skills that share an Azure OpenAI-enabled kernel, auto planner, and volatile semantic memory for persisting chat traces.
+### 2. MCP Server (`mcp_server/`)
+The bridge between the Agent and the backend services. It implements the Model Context Protocol.
+- **Tools**:
+    - `search_tickets`: Performs hybrid search (Vector + Keyword) to find relevant tickets.
+    - `get_ticket_details`: Retrieves full text and metadata for specific tickets.
+    - `get_ticket_relationships`: Queries the Knowledge Graph for linked entities (e.g., "Ticket A blocks Ticket B").
+- **Observability**: Emits OpenTelemetry traces for every tool call.
 
-3. **Frontend (frontend)**
-   - Vite + React chat with ACA-ready Dockerfile.
-   - Insight panel shows plan knobs, Prompt Flow metrics, and ticket citations.
-   - Session logging via `sessionStorage` for simple UX telemetry.
+### 3. RAG Service (`rag_service/`)
+The retrieval engine.
+- **Hybrid Search**: Combines Azure AI Search vector results with keyword BM25 scores.
+- **Reranking**: (Optional) Uses semantic rerankers to improve precision.
+- **Endpoints**:
+    - `/retrieve`: Search interface used by `search_tickets`.
+    - `/hydrate`: Content fetcher used by `get_ticket_details`.
 
-4. **Graph API (graph_service)**
-   - Fast path for visualizing Neo4j traversals or debugging relationships.
+### 4. Graph Service (`graph_service/`)
+The knowledge graph interface.
+- **Neo4j**: Stores tickets as nodes and relationships (BLOCKS, DUPLICATE_OF, RELATES_TO).
+- **Traversal**: Finds connected tickets up to $N$ hops away.
 
-### Observability & Security
+### 5. Ingestion Service (`ingestion_service/`)
+The ETL pipeline (Offline).
+- **Process**:
+    1. Reads raw ticket JSON.
+    2. Chunks text (Description, Logs, Comments).
+    3. Generates Embeddings (Azure OpenAI).
+    4. Indexes to Azure AI Search.
+    5. Creates Graph relationships in Neo4j.
 
-- **Logging**: Python `logging` configured on ingestion + RAG; ready for Application Insights via `APPINSIGHTS_CONNECTION_STRING`.
-- **Secrets**: `.env` for local dev, Key Vault + ACA secrets in production (see `infra/aca/*.yaml`).
-- **Network**: In production enable VNet integration on Container Apps, private endpoints for Search/OpenAI, and restrict Neo4j inbound rules.
-- **Scaling**: ACA revisions + min/max replicas, Azure AI Search partitions, Neo4j Aura Enterprise auto-scale.
+## Data Flow (Example)
 
-### Data Contracts
+**User Query**: "Why is the payroll system slow?"
 
-- Chunks carry metadata fields required for filters (`device`, `driver_version`, `labels`, `error_signatures`, `metadata_json`).
-- Graph ingestion expects normalized lists: `related_tickets`, `duplicates`, `blocks`, `blocked_by`, `dependencies`.
-- RAG service returns `{answer, citations, plan, evaluation}` for frontend/automation consumers.
+1.  **Agent** receives query.
+2.  **Agent** decides to call `search_tickets("payroll system slow")`.
+3.  **MCP Server** forwards request to `RAG Service`.
+4.  **RAG Service** queries Azure AI Search and returns top 5 tickets.
+5.  **Agent** reviews summaries. Sees Ticket #555 "Database latency high".
+6.  **Agent** decides to investigate #555. Calls `get_ticket_relationships("555")`.
+7.  **MCP Server** forwards to `Graph Service`.
+8.  **Graph Service** returns "Ticket #555 BLOCKED_BY Ticket #500 (Server Patching)".
+9.  **Agent** synthesizes: "The payroll system is slow because of high database latency (Ticket #555), which is currently blocked by ongoing server patching (Ticket #500)."
+
+## Production Readiness
+- **Tracing**: Full visibility into the Agent -> MCP -> Service chain via OpenTelemetry.
+- **Isolation**: Services run in separate containers/processes.
+- **Standardization**: MCP ensures the Agent can easily be swapped (e.g., to Claude Desktop or another client) without changing the backend.
